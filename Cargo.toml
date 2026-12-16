@@ -1,6 +1,6 @@
 [package]
 name = "usage-pill"
-version = "1.1.3"
+version = "1.1.4"
 edition = "2021"
 description = "Small always-on-top pill for Windows that shows how much of your Claude usage limit you have used"
 license = "MIT"

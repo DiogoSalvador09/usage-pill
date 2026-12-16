@@ -28,8 +28,6 @@ const WM_UPDATED: u32 = WM_APP + 3;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
-/// Checks how bright the screen behind the pill is.
-const TIMER_BACKDROP: usize = 3;
 const POLL: Duration = Duration::from_secs(120);
 /// Keep the last good number this long when a fetch fails.
 const STALE: Duration = Duration::from_secs(30 * 60);
@@ -52,10 +50,6 @@ struct App {
     anchor: Option<(i32, i32)>,
     /// Where the pill sat inside the last canvas (pill right, pill bottom).
     pill_in_canvas: (i32, i32),
-    /// The pill's top-left inside the last canvas.
-    pill_top_left: (i32, i32),
-    /// White glass: what's behind the pill is bright.
-    light: bool,
     /// Turned off from the tray icon (remembered across restarts).
     off: bool,
 }
@@ -135,10 +129,8 @@ fn shots(dir: &std::path::Path) {
                 let _ = std::fs::write(dir.join(format!("{name}@{scale}x.txt")), "hidden: under 1%\n");
                 continue;
             }
-            for (light, tag) in [(false, ""), (true, "-light")] {
-                let l = render::draw(segs, scale, *hover, *side, light);
-                let _ = render::save_png(&l.canvas, &dir.join(format!("{name}@{scale}x{tag}.png")));
-            }
+            let l = render::draw(segs, scale, *hover, *side);
+            let _ = render::save_png(&l.canvas, &dir.join(format!("{name}@{scale}x.png")));
         }
     }
     menu::shots(dir);
@@ -180,14 +172,11 @@ fn run() {
                 hidden_until: None,
                 anchor: load_anchor(),
                 pill_in_canvas: (0, 0),
-                pill_top_left: (0, 0),
-                light: false,
                 off: off_file().exists(),
             })
         });
         start_poller(hwnd as isize);
         SetTimer(hwnd, TIMER_TICK, 15_000, None);
-        SetTimer(hwnd, TIMER_BACKDROP, 300, None);
         tray::add(hwnd, "Usage Pill");
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -302,72 +291,6 @@ impl App {
         self.paint();
     }
 
-    /// Copies a thin strip of screen just outside the window (a few px from the
-    /// glass, past its shadow margin) and switches between dark and white glass.
-    /// Never the window itself: Windows includes the pill in screen copies, so
-    /// sampling behind it would measure its own glass.
-    fn check_backdrop(&mut self) {
-        unsafe {
-            if self.opacity <= 0.001 || IsWindowVisible(self.hwnd) == 0 {
-                return;
-            }
-            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            GetWindowRect(self.hwnd, &mut r);
-            const E: i32 = 6;
-            let (iw, ih) = (r.right - r.left, r.bottom - r.top);
-            if iw <= 0 || ih <= 0 {
-                return;
-            }
-            let (w, h) = (iw + 2 * E, ih + 2 * E);
-            let screen = GetDC(std::ptr::null_mut());
-            if screen.is_null() {
-                return;
-            }
-            let mem = CreateCompatibleDC(screen);
-            let mut bmi: BITMAPINFO = std::mem::zeroed();
-            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            bmi.bmiHeader.biWidth = w;
-            bmi.bmiHeader.biHeight = -h;
-            bmi.bmiHeader.biPlanes = 1;
-            bmi.bmiHeader.biBitCount = 32;
-            bmi.bmiHeader.biCompression = BI_RGB as u32;
-            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-            let bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
-            let mut luma = None;
-            if !bmp.is_null() && !bits.is_null() {
-                let old = SelectObject(mem, bmp as HGDIOBJ);
-                if BitBlt(mem, 0, 0, w, h, screen, r.left - E, r.top - E, SRCCOPY) != 0 {
-                    let px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-                    let (mut sum, mut n) = (0.0f32, 0u32);
-                    for y in 0..h {
-                        for x in (0..w).step_by(2) {
-                            let inside = x >= E && x < E + iw && y >= E && y < E + ih;
-                            if inside {
-                                continue;
-                            }
-                            let i = ((y * w + x) * 4) as usize;
-                            sum += (0.0722 * px[i] as f32 + 0.7152 * px[i + 1] as f32 + 0.2126 * px[i + 2] as f32) / 255.0;
-                            n += 1;
-                        }
-                    }
-                    if n > 0 {
-                        luma = Some(sum / n as f32);
-                    }
-                }
-                SelectObject(mem, old);
-                DeleteObject(bmp as HGDIOBJ);
-            }
-            DeleteDC(mem);
-            ReleaseDC(std::ptr::null_mut(), screen);
-            let Some(luma) = luma else { return };
-            let light = if self.light { luma > 0.50 } else { luma > 0.62 };
-            if light != self.light {
-                self.light = light;
-                self.paint();
-            }
-        }
-    }
-
     /// Tray click / "Show pill": turns the pill off or back on.
     fn toggle_off(&mut self) {
         self.off = !self.off;
@@ -411,19 +334,18 @@ impl App {
             let work = work_area_at(ar - 1, ab - 1);
             // Bubble above and right-aligned by default; flip it to whichever side fits.
             let mut side = Bubble::default();
-            let mut l = render::draw(&self.segs, scale, self.hover, side, self.light);
+            let mut l = render::draw(&self.segs, scale, self.hover, side);
             if self.hover {
                 let x = ar - l.pill_right as i32;
                 let y = ab - l.pill_bottom as i32;
                 side.left_align = x < work.left;
                 side.below = y < work.top;
                 if side != Bubble::default() {
-                    l = render::draw(&self.segs, scale, self.hover, side, self.light);
+                    l = render::draw(&self.segs, scale, self.hover, side);
                 }
             }
             let (w, h) = (l.canvas.w as i32, l.canvas.h as i32);
             self.pill_in_canvas = (l.pill_right as i32, l.pill_bottom as i32);
-            self.pill_top_left = (l.pill_left as i32, l.pill_top as i32);
             let ease = 1.0 - (1.0 - self.opacity).powi(3);
             let slide = ((1.0 - ease) * 6.0 * scale) as i32;
             let (x, y) = (ar - l.pill_right as i32, ab - l.pill_bottom as i32 + slide);
@@ -546,7 +468,6 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             match wp {
                 TIMER_ANIM => with_app(|a| a.animate()),
                 TIMER_TICK => with_app(|a| a.refresh()),
-                TIMER_BACKDROP => with_app(|a| a.check_backdrop()),
                 _ => {}
             }
             0
@@ -589,7 +510,6 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 a.anchor = Some(anchor);
                 let _ = std::fs::write(anchor_file(), format!("{} {}", anchor.0, anchor.1));
                 a.paint();
-                a.check_backdrop();
             });
             0
         }
