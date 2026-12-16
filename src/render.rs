@@ -188,6 +188,18 @@ impl Model {
 }
 
 /// The logo rasterised at `size` px: premultiplied RGBA.
+/// The Claude logo as straight-alpha RGBA bytes (for the tray icon).
+pub fn logo_rgba(size: usize) -> Vec<u8> {
+    logo(Model::Claude, size)
+        .iter()
+        .flat_map(|p| {
+            let a = p[3];
+            let un = |v: f32| if a > 0.0 { (v / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            [un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]
+        })
+        .collect()
+}
+
 fn logo(model: Model, size: usize) -> Vec<[f32; 4]> {
     let opt = resvg::usvg::Options::default();
     let tree = resvg::usvg::Tree::from_str(model.svg(), &opt).expect("logo svg");
@@ -246,6 +258,9 @@ pub struct Layout {
     /// The pill's bottom-right corner inside the canvas, in px.
     pub pill_right: usize,
     pub pill_bottom: usize,
+    /// The pill's top-left corner inside the canvas, in px.
+    pub pill_left: usize,
+    pub pill_top: usize,
 }
 
 /// Which way the hover bubble opens from the pill, so it stays on screen.
@@ -380,7 +395,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble, light: bool) ->
         }
     }
 
-    Layout { canvas: c, pill_right: x1.round() as usize, pill_bottom: y1.round() as usize }
+    Layout { canvas: c, pill_right: x1.round() as usize, pill_bottom: y1.round() as usize, pill_left: x0.round() as usize, pill_top: y0.round() as usize }
 }
 
 /// Logistic falloff, like a blurred edge: 1 well inside (d << 0), 0 well outside.

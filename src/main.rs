@@ -6,6 +6,7 @@ mod data;
 mod install;
 mod menu;
 mod render;
+mod tray;
 mod update;
 
 use render::{Bubble, Segment};
@@ -51,8 +52,16 @@ struct App {
     anchor: Option<(i32, i32)>,
     /// Where the pill sat inside the last canvas (pill right, pill bottom).
     pill_in_canvas: (i32, i32),
+    /// The pill's top-left inside the last canvas.
+    pill_top_left: (i32, i32),
     /// White glass: what's behind the pill is bright.
     light: bool,
+    /// Turned off from the tray icon (remembered across restarts).
+    off: bool,
+}
+
+fn off_file() -> std::path::PathBuf {
+    data::data_dir().join("off")
 }
 
 thread_local! {
@@ -171,12 +180,15 @@ fn run() {
                 hidden_until: None,
                 anchor: load_anchor(),
                 pill_in_canvas: (0, 0),
+                pill_top_left: (0, 0),
                 light: false,
+                off: off_file().exists(),
             })
         });
         start_poller(hwnd as isize);
         SetTimer(hwnd, TIMER_TICK, 15_000, None);
-        SetTimer(hwnd, TIMER_BACKDROP, 2_000, None);
+        SetTimer(hwnd, TIMER_BACKDROP, 300, None);
+        tray::add(hwnd, "Usage Pill");
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
@@ -224,9 +236,11 @@ fn start_poller(hwnd: isize) {
                     Err(e) => {
                         data::log(&e.msg);
                         if e.rate_limited {
-                            // Slow down: as long as the server asks, or twice as long each time (max 16 min).
+                            // Slow down: twice as long each time (2, 4, 8, 16 min), or longer if the
+                            // server asks for it. A "retry after 0" never makes us ask sooner.
                             backoff = (backoff * 2).min(Duration::from_secs(16 * 60));
-                            wait = e.retry_after.map(|s| Duration::from_secs(s.clamp(30, 3600))).unwrap_or(backoff);
+                            let asked = Duration::from_secs(e.retry_after.unwrap_or(0).min(3600));
+                            wait = backoff.max(asked);
                         }
                         // keep the old number for a while, then drop it
                         l.retain(|(_, t)| t.elapsed() < STALE);
@@ -272,7 +286,13 @@ impl App {
                 self.hidden_until = None;
             }
         }
-        self.target = if vis.is_empty() || self.hidden_until.is_some() { 0.0 } else { 1.0 };
+        self.target = if vis.is_empty() || self.hidden_until.is_some() || self.off { 0.0 } else { 1.0 };
+        let tip = match (all.first(), self.off) {
+            (_, true) => "Usage Pill: off (click to turn on)".to_string(),
+            (Some(g), false) => format!("Usage Pill: Claude {}% of 5 h", g.pct.round() as i32),
+            (None, false) => "Usage Pill".to_string(),
+        };
+        tray::set_tip(self.hwnd, &tip);
         if (self.opacity - self.target).abs() > 0.001 {
             self.last = Instant::now();
             unsafe {
@@ -282,8 +302,9 @@ impl App {
         self.paint();
     }
 
-    /// Samples the screen just outside the window (never the pill itself) and
-    /// switches between dark and white glass, with some hysteresis.
+    /// Copies the screen area behind the pill and switches between dark and
+    /// white glass. A plain BitBlt leaves layered windows (the pill itself) out,
+    /// so this sees only what is behind it.
     fn check_backdrop(&mut self) {
         unsafe {
             if self.opacity <= 0.001 || IsWindowVisible(self.hwnd) == 0 {
@@ -291,36 +312,69 @@ impl App {
             }
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetWindowRect(self.hwnd, &mut r);
-            let dc = GetDC(std::ptr::null_mut());
-            if dc.is_null() {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            if w <= 0 || h <= 0 {
                 return;
             }
-            let (mut sum, mut n) = (0.0f32, 0);
-            let o = 3;
-            for i in 0..=8 {
-                let fx = r.left + (r.right - r.left) * i / 8;
-                let fy = r.top + (r.bottom - r.top) * i / 8;
-                for (x, y) in [(fx, r.top - o), (fx, r.bottom + o), (r.left - o, fy), (r.right + o, fy)] {
-                    let c = GetPixel(dc, x, y);
-                    if c == CLR_INVALID {
-                        continue;
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return;
+            }
+            let mem = CreateCompatibleDC(screen);
+            let mut bmi: BITMAPINFO = std::mem::zeroed();
+            bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            bmi.bmiHeader.biWidth = w;
+            bmi.bmiHeader.biHeight = -h;
+            bmi.bmiHeader.biPlanes = 1;
+            bmi.bmiHeader.biBitCount = 32;
+            bmi.bmiHeader.biCompression = BI_RGB as u32;
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let bmp = CreateDIBSection(mem, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+            let mut luma = None;
+            if !bmp.is_null() && !bits.is_null() {
+                let old = SelectObject(mem, bmp as HGDIOBJ);
+                if BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY) != 0 {
+                    let px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+                    // only the pill's own area (the window also holds the shadow margin)
+                    let (pr, pb) = self.pill_in_canvas;
+                    let (pl, pt) = self.pill_top_left;
+                    let (x0, x1, y0, y1) = (pl.clamp(0, w), pr.clamp(0, w), pt.clamp(0, h), pb.clamp(0, h));
+                    let (mut sum, mut n) = (0.0f32, 0u32);
+                    for y in (y0..y1).step_by(2) {
+                        for x in (x0..x1).step_by(2) {
+                            let i = ((y * w + x) * 4) as usize;
+                            sum += (0.0722 * px[i] as f32 + 0.7152 * px[i + 1] as f32 + 0.2126 * px[i + 2] as f32) / 255.0;
+                            n += 1;
+                        }
                     }
-                    let (rr, gg, bb) = ((c & 0xFF) as f32, ((c >> 8) & 0xFF) as f32, ((c >> 16) & 0xFF) as f32);
-                    sum += (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255.0;
-                    n += 1;
+                    if n > 0 {
+                        luma = Some(sum / n as f32);
+                    }
                 }
+                SelectObject(mem, old);
+                DeleteObject(bmp as HGDIOBJ);
             }
-            ReleaseDC(std::ptr::null_mut(), dc);
-            if n == 0 {
-                return;
-            }
-            let luma = sum / n as f32;
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            let Some(luma) = luma else { return };
             let light = if self.light { luma > 0.50 } else { luma > 0.62 };
             if light != self.light {
                 self.light = light;
                 self.paint();
             }
         }
+    }
+
+    /// Tray click / "Show pill": turns the pill off or back on.
+    fn toggle_off(&mut self) {
+        self.off = !self.off;
+        if self.off {
+            let _ = std::fs::write(off_file(), b"1");
+        } else {
+            let _ = std::fs::remove_file(off_file());
+            self.hidden_until = None;
+        }
+        self.refresh();
     }
 
     fn animate(&mut self) {
@@ -366,6 +420,7 @@ impl App {
             }
             let (w, h) = (l.canvas.w as i32, l.canvas.h as i32);
             self.pill_in_canvas = (l.pill_right as i32, l.pill_bottom as i32);
+            self.pill_top_left = (l.pill_left as i32, l.pill_top as i32);
             let ease = 1.0 - (1.0 - self.opacity).powi(3);
             let slide = ((1.0 - ease) * 6.0 * scale) as i32;
             let (x, y) = (ar - l.pill_right as i32, ab - l.pill_bottom as i32 + slide);
@@ -472,6 +527,12 @@ fn set_autostart(on: bool) {
     }
 }
 
+fn open_menu(hwnd: HWND) {
+    let mut shown = true;
+    with_app(|a| shown = !a.off);
+    menu::open(hwnd, autostart_on(), shown, update::available());
+}
+
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_DATA => {
@@ -525,11 +586,25 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 a.anchor = Some(anchor);
                 let _ = std::fs::write(anchor_file(), format!("{} {}", anchor.0, anchor.1));
                 a.paint();
+                a.check_backdrop();
             });
             0
         }
         WM_RBUTTONUP => {
-            menu::open(hwnd, autostart_on(), update::available());
+            open_menu(hwnd);
+            0
+        }
+        tray::WM_TRAY => {
+            match lp as u32 {
+                WM_LBUTTONUP => with_app(|a| a.toggle_off()),
+                WM_RBUTTONUP | WM_CONTEXTMENU => open_menu(hwnd),
+                _ => {}
+            }
+            0
+        }
+        m if m == tray::taskbar_created() => {
+            tray::add(hwnd, "Usage Pill");
+            with_app(|a| a.refresh());
             0
         }
         menu::WM_MENU_ACTION => {
@@ -539,7 +614,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     a.refresh();
                 }),
                 Some(menu::Item::Autostart) => set_autostart(!autostart_on()),
-                Some(menu::Item::Quit) => PostQuitMessage(0),
+                Some(menu::Item::Show) => with_app(|a| a.toggle_off()),
+                Some(menu::Item::Quit) => {
+                    DestroyWindow(hwnd);
+                }
                 Some(menu::Item::Update) => {
                     let h = hwnd as isize;
                     std::thread::spawn(move || {
@@ -556,11 +634,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_UPDATED => {
             if wp == 1 {
-                PostQuitMessage(0);
+                DestroyWindow(hwnd);
             }
             0
         }
         WM_DESTROY => {
+            tray::remove(hwnd);
             PostQuitMessage(0);
             0
         }

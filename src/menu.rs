@@ -17,12 +17,13 @@ pub const WM_MENU_ACTION: u32 = WM_APP + 2;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Item {
     Update,
+    Show,
     Hide,
     Autostart,
     Quit,
 }
 
-const ALL: [Item; 4] = [Item::Update, Item::Hide, Item::Autostart, Item::Quit];
+const ALL: [Item; 5] = [Item::Update, Item::Show, Item::Hide, Item::Autostart, Item::Quit];
 
 pub fn code(i: Item) -> usize {
     match i {
@@ -30,6 +31,7 @@ pub fn code(i: Item) -> usize {
         Item::Autostart => 2,
         Item::Quit => 3,
         Item::Update => 4,
+        Item::Show => 5,
     }
 }
 
@@ -42,6 +44,7 @@ fn label(i: Item, update: Option<&str>) -> String {
         Item::Update => return format!("Update to v{}", update.unwrap_or("?")),
         Item::Hide => "Hide for 1 hour",
         Item::Autostart => "Start with Windows",
+        Item::Show => "Show pill",
         Item::Quit => "Quit",
     };
     s.to_string()
@@ -159,7 +162,7 @@ fn shadow(c: &mut Canvas, r: [f32; 4], rad: f32, sigma: f32, alpha: f32) {
     }
 }
 
-fn render(hot: Option<Item>, keyboard: bool, autostart: bool, update: Option<&str>, th: &Theme, s: f32) -> (Canvas, Layout) {
+fn render(hot: Option<Item>, keyboard: bool, autostart: bool, shown: bool, update: Option<&str>, th: &Theme, s: f32) -> (Canvas, Layout) {
     let list = items(update);
     let p = |v: f32| (v * s).round();
     let fs = (13.0 * s).round() as i32;
@@ -207,7 +210,7 @@ fn render(hot: Option<Item>, keyboard: bool, autostart: bool, update: Option<&st
         let mk = &masks[i];
         let ty = y + ((row_h - mk.h as f32) / 2.0).round();
         c.text(mk, ix + p(12.0) - 1.0, ty, th.ink, 1.0);
-        if *item == Item::Autostart && autostart {
+        if (*item == Item::Autostart && autostart) || (*item == Item::Show && shown) {
             // a small check mark on the right
             let cx = ix + iw - p(16.0);
             let cy = y + row_h / 2.0;
@@ -239,6 +242,7 @@ struct Menu {
     hot: Option<Item>,
     keyboard: bool,
     autostart: bool,
+    shown: bool,
     update: Option<String>,
     down: Option<Item>,
     buttons_down: bool,
@@ -292,7 +296,7 @@ fn place(anchor: POINT, work: RECT, card_w: i32, card_h: i32, margin: i32, gap: 
 }
 
 /// Opens the menu at the cursor. Returns false if it couldn't (caller can fall back).
-pub fn open(main: HWND, autostart: bool, update: Option<String>) -> bool {
+pub fn open(main: HWND, autostart: bool, shown: bool, update: Option<String>) -> bool {
     if is_open() {
         close();
         return true;
@@ -314,7 +318,7 @@ pub fn open(main: HWND, autostart: bool, update: Option<String>) -> bool {
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let scale = dx.max(96) as f32 / 96.0;
         let theme = if light_theme() { LIGHT } else { DARK };
-        let (canvas, layout) = render(None, false, autostart, update.as_deref(), &theme, scale);
+        let (canvas, layout) = render(None, false, autostart, shown, update.as_deref(), &theme, scale);
         let margin = (MARGIN * scale).round() as i32;
         let pos = place(anchor, mi.rcWork, layout.card[2] as i32, layout.card[3] as i32, margin, (6.0 * scale).round() as i32);
         let class = wide("usage_pill_menu");
@@ -337,7 +341,7 @@ pub fn open(main: HWND, autostart: bool, update: Option<String>) -> bool {
         let buttons_down = mouse_buttons_down();
         MENU.with(|m| {
             *m.borrow_mut() = Some(Menu {
-                hwnd, main, theme, scale, layout, pos, hot: None, keyboard: false, autostart, update,
+                hwnd, main, theme, scale, layout, pos, hot: None, keyboard: false, autostart, shown, update,
                 down: None, buttons_down, tracking: false, canvas: Some(canvas), opened: Instant::now(),
             })
         });
@@ -385,7 +389,7 @@ fn redraw() {
     let job = MENU.with(|m| {
         let mut g = m.try_borrow_mut().ok()?;
         let menu = g.as_mut()?;
-        let (canvas, layout) = render(menu.hot, menu.keyboard, menu.autostart, menu.update.as_deref(), &menu.theme, menu.scale);
+        let (canvas, layout) = render(menu.hot, menu.keyboard, menu.autostart, menu.shown, menu.update.as_deref(), &menu.theme, menu.scale);
         menu.layout = layout;
         menu.canvas = None;
         unsafe { KillTimer(menu.hwnd, TIMER_INTRO) };
@@ -595,10 +599,10 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 pub fn shots(dir: &std::path::Path) {
     for (name, th) in [("dark", DARK), ("light", LIGHT)] {
         for &(scale, hot) in &[(1.0f32, None), (2.0, Some(Item::Autostart))] {
-            let (c, _) = render(hot, false, true, None, &th, scale);
+            let (c, _) = render(hot, false, true, true, None, &th, scale);
             let _ = crate::render::save_png(&c, &dir.join(format!("menu-{name}@{scale}x.png")));
         }
-        let (c, _) = render(Some(Item::Update), false, true, Some("1.0.1"), &th, 2.0);
+        let (c, _) = render(Some(Item::Update), false, true, true, Some("1.0.1"), &th, 2.0);
         let _ = crate::render::save_png(&c, &dir.join(format!("menu-update-{name}@2x.png")));
     }
 }

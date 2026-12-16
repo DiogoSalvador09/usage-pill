@@ -49,6 +49,7 @@ It is an unofficial tool and is not made by or affiliated with Anthropic.
 | **Colour warnings** | The number turns amber at 80% and red at 95%. |
 | **Details on hover** | Hover to see when the limit resets and how much of your weekly limit you have used. The bubble opens on whichever side fits on the screen. |
 | **Stays out of the way** | 24 px tall, never takes focus, and remembers where you drag it. Right-click to hide it for an hour. |
+| **Tray icon** | Click the Claude logo in the notification area to turn the pill off or on. Hover it to see your usage. |
 | **Updates itself** | When there is a new release, the right-click menu shows **Update to vX.Y.Z**. The download is checked against its SHA-256 before it is used. |
 
 <div align="center">
@@ -81,7 +82,8 @@ Usage Pill is not code-signed, so Windows SmartScreen may show a blue "Windows p
 |---|---|
 | Hover | Shows the reset time and your weekly usage |
 | Drag | Moves the pill. It stays there after a restart |
-| Right-click | Menu: **Hide for 1 hour**, **Start with Windows**, **Quit** (and **Update** when there is one) |
+| Right-click | Menu: **Show pill**, **Hide for 1 hour**, **Start with Windows**, **Quit** (and **Update** when there is one) |
+| Click the tray icon | Turns the pill off or on. Right-click it for the same menu |
 
 <div align="center">
 <img src="docs/menu.png" width="720" alt="The right-click menu, normal and with an update available">

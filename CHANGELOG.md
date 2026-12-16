@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2] - 2026-12-16
+
+- Tray icon with the Claude logo: click it to turn the pill off or on (remembered after a restart), right-click for the menu, hover for your current usage.
+- "Show pill" in the right-click menu does the same.
+- Switches between dark and white glass much faster (checks 3 times a second and right after you drag it), using the area directly behind the pill.
+- Rate limits: when the server answers "retry after 0", the pill still backs off (4, 8, 16 minutes) instead of asking again every 30 seconds.
+
 ## [1.1.1] - 2026-12-16
 
 - The pill is 15% smaller (24 px tall).
@@ -26,6 +33,7 @@ First release.
 - Installs itself to `%LOCALAPPDATA%\Programs\UsagePill`, no administrator rights needed.
 - Updates itself from GitHub Releases: when there is a new version, the right-click menu shows "Update to vX.Y.Z".
 
+[1.1.2]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.2
 [1.1.1]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.1
 [1.1.0]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.0
 [1.0.0]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.0.0
