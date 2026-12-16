@@ -258,14 +258,17 @@ pub struct Bubble {
 }
 
 const FACE: &str = "Bahnschrift";
+/// The numbers: Bahnschrift's semibold cut, like the liquid glass design.
+const NUM_FACE: &str = "Bahnschrift SemiBold";
 
-fn number_colour(pct: f32) -> [f32; 3] {
-    if pct >= 95.0 {
-        [1.0, 106.0 / 255.0, 95.0 / 255.0]
-    } else if pct >= 80.0 {
-        [1.0, 179.0 / 255.0, 64.0 / 255.0]
-    } else {
-        [1.0, 1.0, 1.0]
+fn number_colour(pct: f32, light: bool) -> [f32; 3] {
+    match (light, pct >= 95.0, pct >= 80.0) {
+        (false, true, _) => [1.0, 106.0 / 255.0, 95.0 / 255.0],
+        (false, _, true) => [1.0, 179.0 / 255.0, 64.0 / 255.0],
+        (false, _, _) => [1.0, 1.0, 1.0],
+        (true, true, _) => [0.80, 0.16, 0.12],
+        (true, _, true) => [0.70, 0.40, 0.0],
+        (true, _, _) => [21.0 / 255.0, 23.0 / 255.0, 28.0 / 255.0],
     }
 }
 
@@ -281,16 +284,17 @@ fn fmt_left(secs: i64) -> String {
 }
 
 /// Draws the pill for these segments at DPI scale `s`. `hover` adds the detail bubble above.
-pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
+/// `light`: the white glass for bright wallpapers (dark text).
+pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble, light: bool) -> Layout {
     let px = |v: f32| v * s;
     let pill_h = px(28.0).round();
     let icon = px(16.0).round() as usize;
     let (pad_l, pad_r, gap_in, sep_gap) = (px(8.0), px(12.0), px(7.0), px(9.0));
-    let margin = px(2.0).ceil() as usize; // room for anti-aliased edges, like Sussurro
+    let margin = px(12.0).ceil() as usize; // room for the soft shadow under the glass
 
     let nums: Vec<TextMask> = segs
         .iter()
-        .map(|g| text_mask(&format!("{}%", g.pct.round() as i32), FACE, px(13.0).round() as i32, 400))
+        .map(|g| text_mask(&format!("{}%", g.pct.round() as i32), NUM_FACE, px(13.0).round() as i32, 400))
         .collect();
     let seg_w: Vec<f32> = nums.iter().map(|m| icon as f32 + gap_in + m.w as f32).collect();
     let n = segs.len();
@@ -328,7 +332,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
     let (x0, x1) = if side.left_align { (m, m + pill_w) } else { (cw as f32 - m - pill_w, cw as f32 - m) };
     let (y0, y1) = if side.below { (m, m + pill_h) } else { (ch as f32 - m - pill_h, ch as f32 - m) };
     let cy = (y0 + y1) / 2.0;
-    glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s);
+    liquid_glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s, light);
 
     let mut x = x0 + pad_l;
     for (i, g) in segs.iter().enumerate() {
@@ -336,7 +340,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
             let lx = (x + sep_gap).round() as usize;
             let lh = px(14.0);
             for yy in (cy - lh / 2.0).round() as usize..(cy + lh / 2.0).round() as usize {
-                c.blend(lx, yy, [1.0, 1.0, 1.0], 0.18);
+                c.blend(lx, yy, if light { [0.0; 3] } else { [1.0; 3] }, 0.18);
             }
             x += 2.0 * sep_gap + px(1.0);
         }
@@ -346,44 +350,122 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
         // centre on the digits' ink, like the label in Sussurro sits on the middle line
         let (it, ib) = ink_rows(m);
         let ty = cy - (it + ib + 1) as f32 / 2.0;
-        c.text(m, x + icon as f32 + gap_in, ty, number_colour(g.pct), 0.94);
+        let tx = x + icon as f32 + gap_in;
+        // a faint shadow under the digits keeps them readable on bright wallpapers
+        if !light {
+            c.text(m, tx, ty + px(0.5).max(1.0), [0.0, 0.0, 0.0], 0.28);
+        }
+        c.text(m, tx, ty, number_colour(g.pct, light), 1.0);
         x += seg_w[i];
     }
 
     if hover && !line_masks.is_empty() {
         let (bx0, bx1) = if side.left_align { (x0, x0 + bub_w) } else { (x1 - bub_w, x1) };
         let (by0, by1) = if side.below { (y1 + bub_gap, y1 + bub_gap + bub_h) } else { (y0 - bub_gap - bub_h, y0 - bub_gap) };
-        glass(&mut c, bx0, by0, bx1, by1, px(10.0), s);
+        liquid_glass(&mut c, bx0, by0, bx1, by1, px(10.0), s, light);
         for (i, m) in line_masks.iter().enumerate() {
             let (it, ib) = ink_rows(m);
             let mid = by0 + bub_py + line_h * (i as f32 + 0.5);
-            c.text(m, bx0 + bub_px, mid - (it + ib + 1) as f32 / 2.0, [1.0, 1.0, 1.0], 0.82);
+            let ty = mid - (it + ib + 1) as f32 / 2.0;
+            if light {
+                c.text(m, bx0 + bub_px, ty, [21.0 / 255.0, 23.0 / 255.0, 28.0 / 255.0], 0.88);
+            } else {
+                c.text(m, bx0 + bub_px, ty + px(0.5).max(1.0), [0.0, 0.0, 0.0], 0.25);
+                c.text(m, bx0 + bub_px, ty, [1.0, 1.0, 1.0], 0.92);
+            }
         }
     }
 
     Layout { canvas: c, pill_right: x1.round() as usize, pill_bottom: y1.round() as usize }
 }
 
-/// Sussurro's glass, same numbers: grey tint 0.22 at 50%, light rim 0.26 inside the edge.
-fn glass(c: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, s: f32) {
+/// Logistic falloff, like a blurred edge: 1 well inside (d << 0), 0 well outside.
+fn soft(d: f32, sigma: f32) -> f32 {
+    1.0 / (1.0 + (1.702 * d / sigma.max(0.01)).exp())
+}
+
+/// Straight-alpha "over": `top` (rgb, a) on `dst`.
+fn over_straight(dst: &mut ([f32; 3], f32), rgb: [f32; 3], a: f32) {
+    let (d, da) = *dst;
+    let oa = a + da * (1.0 - a);
+    if oa <= 0.0 {
+        return;
+    }
+    let mut o = [0.0; 3];
+    for i in 0..3 {
+        o[i] = (rgb[i] * a + d[i] * da * (1.0 - a)) / oa;
+    }
+    *dst = (o, oa);
+}
+
+/// Liquid glass (iOS 26 style): clear tinted glass, a bright line along the top,
+/// a sheen in the upper half, lighter inner edges, a hairline rim and a soft
+/// shadow below. Mirrors the CSS of the approved design, layer by layer.
+fn liquid_glass(c: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, s: f32, light: bool) {
+    // dark: smoky clear glass; light: white frosted glass (the design's light-wallpaper version)
+    let (base, base_a, w_top, w_mid, w_bot, top_line, bottom_glow, ring_rgb, ring_a, shadow_a) = if light {
+        ([1.0, 1.0, 1.0], 0.0, 0.76, 0.46, 0.36, 0.95, 0.5, [0.0, 0.0, 0.0], 0.10, 0.14)
+    } else {
+        ([36.0 / 255.0, 40.0 / 255.0, 52.0 / 255.0], 0.24, 0.16, 0.04, 0.02, 0.75, 0.22, [1.0, 1.0, 1.0], 0.18, 0.30)
+    };
     let (cx, cy, hw, hh) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0, (x1 - x0) / 2.0, (y1 - y0) / 2.0);
     let r = r.min(hh);
-    const GLASS: f32 = 0.50;
-    const TINT: f32 = 0.22;
-    let (xa, xb) = ((x0 - 1.0).max(0.0) as usize, ((x1 + 1.0) as usize).min(c.w));
-    let (ya, yb) = ((y0 - 1.0).max(0.0) as usize, ((y1 + 1.0) as usize).min(c.h));
+    let h = y1 - y0;
+    let sd = |px: f32, py: f32| sd_round_rect(px, py, cx, cy, hw, hh, r);
+    // sheen: a rounded band across the top 6-44%, 8% in from the ends
+    let (bx0, bx1, by0, by1) = (x0 + (x1 - x0) * 0.08, x1 - (x1 - x0) * 0.08, y0 + h * 0.06, y0 + h * 0.44);
+    let (bcx, bcy, bhw, bhh) = ((bx0 + bx1) / 2.0, (by0 + by1) / 2.0, (bx1 - bx0) / 2.0, (by1 - by0) / 2.0);
+    let spec = 0.6 * s + 0.6;
+    let (sh_dy, sh_sigma) = (3.0 * s, 5.0 * s);
+    let reach = (sh_dy + 3.0 * sh_sigma).ceil();
+    let (xa, xb) = ((x0 - reach).max(0.0) as usize, ((x1 + reach) as usize + 1).min(c.w));
+    let (ya, yb) = ((y0 - reach).max(0.0) as usize, ((y1 + reach) as usize + 1).min(c.h));
     for py in ya..yb {
         for px in xa..xb {
-            let d = sd_round_rect(px as f32 + 0.5, py as f32 + 0.5, cx, cy, hw, hh, r);
+            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let d = sd(fx, fy);
             let cov = (0.5 - d).clamp(0.0, 1.0);
-            if cov <= 0.0 {
-                continue;
+
+            // outside: the hairline rim over the drop shadow
+            let mut out: ([f32; 3], f32) = ([0.0; 3], 0.0);
+            if cov < 1.0 {
+                let shadow = shadow_a * soft(sd(fx, fy - sh_dy), sh_sigma);
+                over_straight(&mut out, [0.0, 0.0, 0.0], shadow);
+                let ring = (0.5 * s + 0.5 - d).clamp(0.0, 1.0) * (d + 0.5).clamp(0.0, 1.0);
+                over_straight(&mut out, ring_rgb, ring_a * ring);
             }
-            let edge = (1.0 - (d + s).abs() / s).clamp(0.0, 1.0) * 0.26;
-            let (rgb, a) = (TINT * GLASS * (1.0 - edge) + edge, GLASS * (1.0 - edge) + edge);
-            // premultiplied straight write, like Sussurro (nothing is under the glass)
+
+            // inside: the glass, layer by layer
+            let mut g: ([f32; 3], f32) = (base, base_a);
+            if cov > 0.0 {
+                let t = ((fy - y0) / h).clamp(0.0, 1.0);
+                let white = if t < 0.5 { w_top + (w_mid - w_top) * t / 0.5 } else { w_mid + (w_bot - w_mid) * (t - 0.5) / 0.5 };
+                over_straight(&mut g, [1.0, 1.0, 1.0], white);
+                if t > 0.60 && !light {
+                    over_straight(&mut g, [0.0, 0.0, 0.0], 0.10 * (t - 0.60) / 0.40);
+                }
+                let band = (0.5 - sd_round_rect(fx, fy, bcx, bcy, bhw, bhh, bhh)).clamp(0.0, 1.0);
+                if band > 0.0 {
+                    over_straight(&mut g, [1.0, 1.0, 1.0], 0.28 * band * (1.0 - ((fy - by0) / (by1 - by0)).clamp(0.0, 1.0)));
+                }
+                // lighter edges: left and right inner glow, bottom inner glow
+                let side = soft(-sd(fx - 3.0 * s, fy), 2.5 * s).max(soft(-sd(fx + 3.0 * s, fy), 2.5 * s));
+                over_straight(&mut g, [1.0, 1.0, 1.0], 0.10 * side);
+                over_straight(&mut g, [1.0, 1.0, 1.0], bottom_glow * soft(-sd(fx, fy + 0.6 * s), 0.75 * s));
+                // the bright line along the top
+                let top = (0.5 + sd(fx, fy - spec)).clamp(0.0, 1.0);
+                over_straight(&mut g, [1.0, 1.0, 1.0], top_line * top);
+            }
+
+            // mix inside and outside by coverage, write premultiplied
+            let (gr, ga) = (g.0, g.1 * cov);
+            let (or, oa) = (out.0, out.1 * (1.0 - cov));
             let p = &mut c.px[py * c.w + px];
-            *p = [rgb * cov, rgb * cov, rgb * cov, a * cov];
+            let k = 1.0 - ga - oa;
+            for i in 0..3 {
+                p[i] = gr[i] * ga + or[i] * oa + p[i] * k.max(0.0);
+            }
+            p[3] = ga + oa + p[3] * k.max(0.0);
         }
     }
 }
@@ -406,7 +488,21 @@ fn logo_with_glow(c: &mut Canvas, model: Model, ix: f32, iy: f32, size: usize, s
     }
     let ox = ix as isize - pad as isize;
     let oy = iy as isize - pad as isize;
-    for &(rad, k) in &[(1.0f32, 0.45f32), (3.0, 0.25)] {
+    // warm light behind the logo, fading out about one logo-width from its centre
+    let (lcx, lcy, lr) = (ix + size as f32 / 2.0, iy + size as f32 / 2.0, size as f32 * 1.0);
+    let (sx0, sx1) = ((lcx - lr).max(0.0) as usize, ((lcx + lr) as usize + 1).min(c.w));
+    let (sy0, sy1) = ((lcy - lr).max(0.0) as usize, ((lcy + lr) as usize + 1).min(c.h));
+    for py in sy0..sy1 {
+        for px in sx0..sx1 {
+            let (fx, fy) = (px as f32 + 0.5, py as f32 + 0.5);
+            let t = (((fx - lcx).powi(2) + (fy - lcy).powi(2)).sqrt() / lr).min(1.0);
+            let v = 0.42 * (1.0 - t).powf(1.4) * strength * inside(fx, fy);
+            if v > 0.002 {
+                c.blend(px, py, [1.0, 125.0 / 255.0, 75.0 / 255.0], v);
+            }
+        }
+    }
+    for &(rad, k) in &[(0.75f32, 0.55f32), (2.0, 0.25)] {
         let mut a = alpha.clone();
         blur(&mut a, tw, tw, rad * s);
         for y in 0..tw {

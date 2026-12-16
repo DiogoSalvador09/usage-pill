@@ -45,6 +45,7 @@ It is an unofficial tool and is not made by or affiliated with Anthropic.
 | | |
 |---|---|
 | **Only there when it matters** | Hidden while you are under 1%. It fades in once you start using Claude, and goes away again when the limit resets. |
+| **Liquid glass** | Clear glass with a bright top edge and a warm glow behind the logo. On a bright wallpaper it turns white with dark text. |
 | **Colour warnings** | The number turns amber at 80% and red at 95%. |
 | **Details on hover** | Hover to see when the limit resets and how much of your weekly limit you have used. The bubble opens on whichever side fits on the screen. |
 | **Stays out of the way** | 28 px tall, never takes focus, and remembers where you drag it. Right-click to hide it for an hour. |
@@ -52,6 +53,8 @@ It is an unofficial tool and is not made by or affiliated with Anthropic.
 
 <div align="center">
 <img src="docs/levels.png" width="720" alt="The pill at 42%, 85% (amber) and 97% (red)">
+<br><br>
+<img src="docs/light.png" width="720" alt="The white glass on a light wallpaper">
 <br><br>
 <img src="docs/hover.png" width="720" alt="The hover bubble with the reset time and weekly usage">
 </div>
@@ -134,7 +137,7 @@ It quits the pill, removes it from startup and deletes the program folder. Add `
 
 - Claude logo from [Simple Icons](https://simpleicons.org). Claude and the Claude logo are trademarks of Anthropic.
 - Uses [resvg](https://github.com/linebender/resvg), [ureq](https://github.com/algesten/ureq) and [windows-sys](https://github.com/microsoft/windows-rs).
-- The glass style matches [Sussurro](https://github.com/DiogoSalvador09/sussurro).
+- The right-click menu matches [Sussurro](https://github.com/DiogoSalvador09/sussurro).
 
 ## License
 

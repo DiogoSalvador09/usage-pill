@@ -27,6 +27,8 @@ const WM_UPDATED: u32 = WM_APP + 3;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
+/// Checks how bright the screen behind the pill is.
+const TIMER_BACKDROP: usize = 3;
 const POLL: Duration = Duration::from_secs(60);
 /// Keep the last good number this long when a fetch fails.
 const STALE: Duration = Duration::from_secs(10 * 60);
@@ -49,6 +51,8 @@ struct App {
     anchor: Option<(i32, i32)>,
     /// Where the pill sat inside the last canvas (pill right, pill bottom).
     pill_in_canvas: (i32, i32),
+    /// White glass: what's behind the pill is bright.
+    light: bool,
 }
 
 thread_local! {
@@ -116,14 +120,16 @@ fn shots(dir: &std::path::Path) {
         ("hover-top-left", vec![seg(42.0)], true, down_left),
         ("zero", data::visible(&[seg(0.4)]), false, up_right),
     ];
-    for &scale in &[1.0f32, 2.0] {
+    for &scale in &[1.0f32, 2.0, 4.0] {
         for (name, segs, hover, side) in &cases {
             if segs.is_empty() {
                 let _ = std::fs::write(dir.join(format!("{name}@{scale}x.txt")), "hidden: under 1%\n");
                 continue;
             }
-            let l = render::draw(segs, scale, *hover, *side);
-            let _ = render::save_png(&l.canvas, &dir.join(format!("{name}@{scale}x.png")));
+            for (light, tag) in [(false, ""), (true, "-light")] {
+                let l = render::draw(segs, scale, *hover, *side, light);
+                let _ = render::save_png(&l.canvas, &dir.join(format!("{name}@{scale}x{tag}.png")));
+            }
         }
     }
     menu::shots(dir);
@@ -165,10 +171,12 @@ fn run() {
                 hidden_until: None,
                 anchor: load_anchor(),
                 pill_in_canvas: (0, 0),
+                light: false,
             })
         });
         start_poller(hwnd as isize);
         SetTimer(hwnd, TIMER_TICK, 15_000, None);
+        SetTimer(hwnd, TIMER_BACKDROP, 2_000, None);
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
@@ -249,6 +257,47 @@ impl App {
         self.paint();
     }
 
+    /// Samples the screen just outside the window (never the pill itself) and
+    /// switches between dark and white glass, with some hysteresis.
+    fn check_backdrop(&mut self) {
+        unsafe {
+            if self.opacity <= 0.001 || IsWindowVisible(self.hwnd) == 0 {
+                return;
+            }
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetWindowRect(self.hwnd, &mut r);
+            let dc = GetDC(std::ptr::null_mut());
+            if dc.is_null() {
+                return;
+            }
+            let (mut sum, mut n) = (0.0f32, 0);
+            let o = 3;
+            for i in 0..=8 {
+                let fx = r.left + (r.right - r.left) * i / 8;
+                let fy = r.top + (r.bottom - r.top) * i / 8;
+                for (x, y) in [(fx, r.top - o), (fx, r.bottom + o), (r.left - o, fy), (r.right + o, fy)] {
+                    let c = GetPixel(dc, x, y);
+                    if c == CLR_INVALID {
+                        continue;
+                    }
+                    let (rr, gg, bb) = ((c & 0xFF) as f32, ((c >> 8) & 0xFF) as f32, ((c >> 16) & 0xFF) as f32);
+                    sum += (0.2126 * rr + 0.7152 * gg + 0.0722 * bb) / 255.0;
+                    n += 1;
+                }
+            }
+            ReleaseDC(std::ptr::null_mut(), dc);
+            if n == 0 {
+                return;
+            }
+            let luma = sum / n as f32;
+            let light = if self.light { luma > 0.50 } else { luma > 0.62 };
+            if light != self.light {
+                self.light = light;
+                self.paint();
+            }
+        }
+    }
+
     fn animate(&mut self) {
         let dt = self.last.elapsed().as_secs_f32();
         self.last = Instant::now();
@@ -280,14 +329,14 @@ impl App {
             let work = work_area_at(ar - 1, ab - 1);
             // Bubble above and right-aligned by default; flip it to whichever side fits.
             let mut side = Bubble::default();
-            let mut l = render::draw(&self.segs, scale, self.hover, side);
+            let mut l = render::draw(&self.segs, scale, self.hover, side, self.light);
             if self.hover {
                 let x = ar - l.pill_right as i32;
                 let y = ab - l.pill_bottom as i32;
                 side.left_align = x < work.left;
                 side.below = y < work.top;
                 if side != Bubble::default() {
-                    l = render::draw(&self.segs, scale, self.hover, side);
+                    l = render::draw(&self.segs, scale, self.hover, side, self.light);
                 }
             }
             let (w, h) = (l.canvas.w as i32, l.canvas.h as i32);
@@ -408,6 +457,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             match wp {
                 TIMER_ANIM => with_app(|a| a.animate()),
                 TIMER_TICK => with_app(|a| a.refresh()),
+                TIMER_BACKDROP => with_app(|a| a.check_backdrop()),
                 _ => {}
             }
             0
