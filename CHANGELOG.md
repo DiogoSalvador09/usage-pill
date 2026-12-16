@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.1.3] - 2026-12-16
+
+- Fixed the pill getting stuck on white glass over a dark background: it now checks the screen just outside its own edges, because Windows includes the pill itself in screen copies. Switches in about a tenth of a second.
+
 ## [1.1.2] - 2026-12-16
 
 - Tray icon with the Claude logo: click it to turn the pill off or on (remembered after a restart), right-click for the menu, hover for your current usage.
@@ -33,6 +37,7 @@ First release.
 - Installs itself to `%LOCALAPPDATA%\Programs\UsagePill`, no administrator rights needed.
 - Updates itself from GitHub Releases: when there is a new version, the right-click menu shows "Update to vX.Y.Z".
 
+[1.1.3]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.3
 [1.1.2]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.2
 [1.1.1]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.1
 [1.1.0]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.0

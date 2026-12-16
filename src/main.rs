@@ -302,9 +302,10 @@ impl App {
         self.paint();
     }
 
-    /// Copies the screen area behind the pill and switches between dark and
-    /// white glass. A plain BitBlt leaves layered windows (the pill itself) out,
-    /// so this sees only what is behind it.
+    /// Copies a thin strip of screen just outside the window (a few px from the
+    /// glass, past its shadow margin) and switches between dark and white glass.
+    /// Never the window itself: Windows includes the pill in screen copies, so
+    /// sampling behind it would measure its own glass.
     fn check_backdrop(&mut self) {
         unsafe {
             if self.opacity <= 0.001 || IsWindowVisible(self.hwnd) == 0 {
@@ -312,10 +313,12 @@ impl App {
             }
             let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetWindowRect(self.hwnd, &mut r);
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
-            if w <= 0 || h <= 0 {
+            const E: i32 = 6;
+            let (iw, ih) = (r.right - r.left, r.bottom - r.top);
+            if iw <= 0 || ih <= 0 {
                 return;
             }
+            let (w, h) = (iw + 2 * E, ih + 2 * E);
             let screen = GetDC(std::ptr::null_mut());
             if screen.is_null() {
                 return;
@@ -333,15 +336,15 @@ impl App {
             let mut luma = None;
             if !bmp.is_null() && !bits.is_null() {
                 let old = SelectObject(mem, bmp as HGDIOBJ);
-                if BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY) != 0 {
+                if BitBlt(mem, 0, 0, w, h, screen, r.left - E, r.top - E, SRCCOPY) != 0 {
                     let px = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
-                    // only the pill's own area (the window also holds the shadow margin)
-                    let (pr, pb) = self.pill_in_canvas;
-                    let (pl, pt) = self.pill_top_left;
-                    let (x0, x1, y0, y1) = (pl.clamp(0, w), pr.clamp(0, w), pt.clamp(0, h), pb.clamp(0, h));
                     let (mut sum, mut n) = (0.0f32, 0u32);
-                    for y in (y0..y1).step_by(2) {
-                        for x in (x0..x1).step_by(2) {
+                    for y in 0..h {
+                        for x in (0..w).step_by(2) {
+                            let inside = x >= E && x < E + iw && y >= E && y < E + ih;
+                            if inside {
+                                continue;
+                            }
                             let i = ((y * w + x) * 4) as usize;
                             sum += (0.0722 * px[i] as f32 + 0.7152 * px[i + 1] as f32 + 0.2126 * px[i + 2] as f32) / 255.0;
                             n += 1;
