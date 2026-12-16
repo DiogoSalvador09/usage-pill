@@ -257,6 +257,8 @@ pub struct Bubble {
     pub below: bool,
 }
 
+/// The pill is this much of the Sussurro pill's size (28 px tall at 100%).
+const PILL_SCALE: f32 = 0.85;
 const FACE: &str = "Bahnschrift";
 /// The numbers: Bahnschrift's semibold cut, like the liquid glass design.
 const NUM_FACE: &str = "Bahnschrift SemiBold";
@@ -287,18 +289,20 @@ fn fmt_left(secs: i64) -> String {
 /// `light`: the white glass for bright wallpapers (dark text).
 pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble, light: bool) -> Layout {
     let px = |v: f32| v * s;
-    let pill_h = px(28.0).round();
-    let icon = px(16.0).round() as usize;
-    let (pad_l, pad_r, gap_in, sep_gap) = (px(8.0), px(12.0), px(7.0), px(9.0));
+    // the pill itself is 85% of the Sussurro pill's size (the bubble keeps full size)
+    let pp = |v: f32| v * s * PILL_SCALE;
+    let pill_h = pp(28.0).round();
+    let icon = pp(16.0).round() as usize;
+    let (pad_l, pad_r, gap_in, sep_gap) = (pp(8.0), pp(12.0), pp(7.0), pp(9.0));
     let margin = px(12.0).ceil() as usize; // room for the soft shadow under the glass
 
     let nums: Vec<TextMask> = segs
         .iter()
-        .map(|g| text_mask(&format!("{}%", g.pct.round() as i32), NUM_FACE, px(13.0).round() as i32, 400))
+        .map(|g| text_mask(&format!("{}%", g.pct.round() as i32), NUM_FACE, pp(13.0).round() as i32, 400))
         .collect();
     let seg_w: Vec<f32> = nums.iter().map(|m| icon as f32 + gap_in + m.w as f32).collect();
     let n = segs.len();
-    let pill_w = (pad_l + seg_w.iter().sum::<f32>() + n.saturating_sub(1) as f32 * (2.0 * sep_gap + px(1.0)) + pad_r).round();
+    let pill_w = (pad_l + seg_w.iter().sum::<f32>() + n.saturating_sub(1) as f32 * (2.0 * sep_gap + pp(1.0)) + pad_r).round();
 
     let lines: Vec<String> = if hover {
         segs.iter()
@@ -332,20 +336,20 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble, light: bool) ->
     let (x0, x1) = if side.left_align { (m, m + pill_w) } else { (cw as f32 - m - pill_w, cw as f32 - m) };
     let (y0, y1) = if side.below { (m, m + pill_h) } else { (ch as f32 - m - pill_h, ch as f32 - m) };
     let cy = (y0 + y1) / 2.0;
-    liquid_glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s, light);
+    liquid_glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s * PILL_SCALE, light);
 
     let mut x = x0 + pad_l;
     for (i, g) in segs.iter().enumerate() {
         if i > 0 {
             let lx = (x + sep_gap).round() as usize;
-            let lh = px(14.0);
+            let lh = pp(14.0);
             for yy in (cy - lh / 2.0).round() as usize..(cy + lh / 2.0).round() as usize {
                 c.blend(lx, yy, if light { [0.0; 3] } else { [1.0; 3] }, 0.18);
             }
-            x += 2.0 * sep_gap + px(1.0);
+            x += 2.0 * sep_gap + pp(1.0);
         }
         let iy = (cy - icon as f32 / 2.0).round();
-        logo_with_glow(&mut c, g.model, x.round(), iy, icon, s, (x0, y0, x1, y1));
+        logo_with_glow(&mut c, g.model, x.round(), iy, icon, s * PILL_SCALE, (x0, y0, x1, y1));
         let m = &nums[i];
         // centre on the digits' ink, like the label in Sussurro sits on the middle line
         let (it, ib) = ink_rows(m);
@@ -353,7 +357,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble, light: bool) ->
         let tx = x + icon as f32 + gap_in;
         // a faint shadow under the digits keeps them readable on bright wallpapers
         if !light {
-            c.text(m, tx, ty + px(0.5).max(1.0), [0.0, 0.0, 0.0], 0.28);
+            c.text(m, tx, ty + pp(0.5).max(1.0), [0.0, 0.0, 0.0], 0.28);
         }
         c.text(m, tx, ty, number_colour(g.pct, light), 1.0);
         x += seg_w[i];

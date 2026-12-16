@@ -29,9 +29,9 @@ const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
 /// Checks how bright the screen behind the pill is.
 const TIMER_BACKDROP: usize = 3;
-const POLL: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_secs(120);
 /// Keep the last good number this long when a fetch fails.
-const STALE: Duration = Duration::from_secs(10 * 60);
+const STALE: Duration = Duration::from_secs(30 * 60);
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME: &str = "UsagePill";
@@ -186,31 +186,56 @@ fn run() {
 }
 
 fn start_poller(hwnd: isize) {
-    std::thread::spawn(move || loop {
-        let r = match data::fake() {
-            Some(f) => Ok(f.into_iter().next()),
-            None => data::claude(),
+    std::thread::spawn(move || {
+        let post = || unsafe {
+            PostMessageW(hwnd as HWND, WM_DATA, 0, 0);
         };
-        {
-            let mut l = LATEST.lock().unwrap();
-            match r {
-                Ok(Some(s)) => {
-                    l.clear();
-                    l.push((s, Instant::now()));
-                }
-                Ok(None) => l.clear(),
-                Err(e) => {
-                    data::log(&e);
-                    // keep the old number for a while, then drop it
-                    l.retain(|(_, t)| t.elapsed() < STALE);
+        // Show the last reading straight away; skip the first request if it is fresh.
+        let mut wait = Duration::ZERO;
+        if data::fake().is_none() {
+            if let Some((seg, age)) = data::load_last() {
+                let age = Duration::from_secs(age);
+                if age < STALE {
+                    let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+                    LATEST.lock().unwrap().push((seg, at));
+                    post();
+                    wait = POLL.saturating_sub(age);
                 }
             }
         }
-        unsafe {
-            PostMessageW(hwnd as HWND, WM_DATA, 0, 0);
+        let mut backoff = POLL;
+        loop {
+            std::thread::sleep(wait);
+            let r = match data::fake() {
+                Some(f) => Ok(f.into_iter().next()),
+                None => data::claude(),
+            };
+            wait = POLL;
+            {
+                let mut l = LATEST.lock().unwrap();
+                match r {
+                    Ok(Some(s)) => {
+                        data::save_last(&s);
+                        l.clear();
+                        l.push((s, Instant::now()));
+                        backoff = POLL;
+                    }
+                    Ok(None) => l.clear(),
+                    Err(e) => {
+                        data::log(&e.msg);
+                        if e.rate_limited {
+                            // Slow down: as long as the server asks, or twice as long each time (max 16 min).
+                            backoff = (backoff * 2).min(Duration::from_secs(16 * 60));
+                            wait = e.retry_after.map(|s| Duration::from_secs(s.clamp(30, 3600))).unwrap_or(backoff);
+                        }
+                        // keep the old number for a while, then drop it
+                        l.retain(|(_, t)| t.elapsed() < STALE);
+                    }
+                }
+            }
+            post();
+            update::check_if_due();
         }
-        update::check_if_due();
-        std::thread::sleep(POLL);
     });
 }
 

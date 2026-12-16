@@ -48,7 +48,7 @@ It is an unofficial tool and is not made by or affiliated with Anthropic.
 | **Liquid glass** | Clear glass with a bright top edge and a warm glow behind the logo. On a bright wallpaper it turns white with dark text. |
 | **Colour warnings** | The number turns amber at 80% and red at 95%. |
 | **Details on hover** | Hover to see when the limit resets and how much of your weekly limit you have used. The bubble opens on whichever side fits on the screen. |
-| **Stays out of the way** | 28 px tall, never takes focus, and remembers where you drag it. Right-click to hide it for an hour. |
+| **Stays out of the way** | 24 px tall, never takes focus, and remembers where you drag it. Right-click to hide it for an hour. |
 | **Updates itself** | When there is a new release, the right-click menu shows **Update to vX.Y.Z**. The download is checked against its SHA-256 before it is used. |
 
 <div align="center">
@@ -89,7 +89,7 @@ Usage Pill is not code-signed, so Windows SmartScreen may show a blue "Windows p
 
 ## How it works
 
-Once a minute, Usage Pill reads the access token Claude Code keeps in `%USERPROFILE%\.claude\.credentials.json` and asks Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`) for your current numbers. If the token has expired, the pill hides until Claude Code refreshes it the next time you use it.
+Every 2 minutes, Usage Pill reads the access token Claude Code keeps in `%USERPROFILE%\.claude\.credentials.json` and asks Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`) for your current numbers. If the token has expired, the pill hides until Claude Code refreshes it the next time you use it. If the server says it is getting too many requests, the pill keeps showing the last number and waits before asking again.
 
 That endpoint is not a documented public API, so it may change without notice; if it does, the pill hides and the problem is written to the log.
 

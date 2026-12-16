@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1] - 2026-12-16
+
+- The pill is 15% smaller (24 px tall).
+- When Anthropic's usage server says "too many requests", the pill now waits as long as it asks (or backs off up to 16 minutes) and keeps showing the last number instead of hiding.
+- Checks usage every 2 minutes instead of every minute.
+- Remembers the last reading, so a restart shows it at once without asking the server again.
+
 ## [1.1.0] - 2026-12-16
 
 - New liquid glass look: clear glass with a bright line along the top, a sheen, lighter edges, a soft shadow and a warm glow behind the Claude logo.
@@ -19,5 +26,6 @@ First release.
 - Installs itself to `%LOCALAPPDATA%\Programs\UsagePill`, no administrator rights needed.
 - Updates itself from GitHub Releases: when there is a new version, the right-click menu shows "Update to vX.Y.Z".
 
+[1.1.1]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.1
 [1.1.0]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.0
 [1.0.0]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.0.0

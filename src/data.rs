@@ -35,6 +35,7 @@ pub fn log(msg: &str) {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(15)))
+        .http_status_as_error(false)
         .tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into()
@@ -73,7 +74,25 @@ fn num(v: &serde_json::Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 
-pub fn claude() -> Result<Option<Segment>, String> {
+/// Why a fetch failed. `retry_after` is set when the server asked us to slow down.
+#[derive(Debug)]
+pub struct Fail {
+    pub msg: String,
+    pub rate_limited: bool,
+    pub retry_after: Option<u64>,
+}
+
+impl From<String> for Fail {
+    fn from(msg: String) -> Fail {
+        Fail { msg, rate_limited: false, retry_after: None }
+    }
+}
+
+pub fn claude() -> Result<Option<Segment>, Fail> {
+    // USAGE_PILL_FAKE_429=<seconds> pretends the server is rate limiting (for testing).
+    if let Ok(v) = std::env::var("USAGE_PILL_FAKE_429") {
+        return Err(Fail { msg: "claude usage: rate limited (fake)".into(), rate_limited: true, retry_after: v.parse().ok() });
+    }
     let path = home().join(".claude").join(".credentials.json");
     let raw = match std::fs::read_to_string(&path) {
         Ok(r) => r,
@@ -90,25 +109,59 @@ pub fn claude() -> Result<Option<Segment>, String> {
             return Ok(None); // Claude Code refreshes it next time you use it
         }
     }
-    let body = agent()
+    let mut resp = agent()
         .get("https://api.anthropic.com/api/oauth/usage")
         .header("Authorization", &format!("Bearer {token}"))
         .header("anthropic-beta", "oauth-2025-04-20")
         .header("User-Agent", &crate::update::user_agent())
         .call()
-        .map_err(|e| format!("claude usage: {e}"))?
-        .body_mut()
-        .read_to_string()
-        .map_err(|e| format!("claude usage body: {e}"))?;
-    let u: serde_json::Value = serde_json::from_str(&body).map_err(|e| format!("claude json: {e}"))?;
+        .map_err(|e| format!("claude usage: {e}"))?;
+    match resp.status().as_u16() {
+        200 => {}
+        429 => {
+            let retry_after = resp.headers().get("retry-after").and_then(|v| v.to_str().ok()).and_then(|v| v.trim().parse::<u64>().ok());
+            return Err(Fail { msg: format!("claude usage: rate limited (retry-after {retry_after:?})"), rate_limited: true, retry_after });
+        }
+        401 | 403 => return Ok(None), // login no longer valid: Claude Code renews it next time you use it
+        c => return Err(format!("claude usage: HTTP {c}").into()),
+    }
+    let body = resp.body_mut().read_to_string().map_err(|e| format!("claude usage body: {e}"))?;
+    let u: serde_json::Value = serde_json::from_str(&body).map_err(|e| Fail::from(format!("claude json: {e}")))?;
     let five = &u["five_hour"];
     let pct = match num(&five["utilization"]) {
         Some(p) => p as f32,
-        None => return Err("claude: no five_hour.utilization".into()),
+        None => return Err(String::from("claude: no five_hour.utilization").into()),
     };
     let resets_in = five["resets_at"].as_str().and_then(parse_iso).map(|t| t - now());
     let week = num(&u["seven_day"]["utilization"]).map(|p| p as f32);
     Ok(Some(Segment { model: Model::Claude, pct, resets_in, week }))
+}
+
+/// The last good reading, kept on disk so a restart shows it at once instead of
+/// asking the server again.
+pub fn save_last(seg: &Segment) {
+    let v = serde_json::json!({
+        "pct": seg.pct, "week": seg.week, "fetched_at": now(),
+        "resets_at": seg.resets_in.map(|r| now() + r),
+    });
+    let _ = std::fs::write(data_dir().join("last.json"), v.to_string());
+}
+
+/// The saved reading and its age in seconds, unless its 5-hour window has already reset.
+pub fn load_last() -> Option<(Segment, u64)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(data_dir().join("last.json")).ok()?).ok()?;
+    let age = (now() - v["fetched_at"].as_i64()?).max(0) as u64;
+    let resets_at = v["resets_at"].as_i64();
+    if resets_at.is_some_and(|t| t <= now()) {
+        return None;
+    }
+    let seg = Segment {
+        model: Model::Claude,
+        pct: v["pct"].as_f64()? as f32,
+        resets_in: resets_at.map(|t| t - now()),
+        week: v["week"].as_f64().map(|w| w as f32),
+    };
+    Some((seg, age))
 }
 
 /// USAGE_PILL_FAKE="claude=42" skips the network (for testing).
