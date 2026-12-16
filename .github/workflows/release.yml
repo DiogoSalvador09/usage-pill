@@ -1,0 +1,122 @@
+# Builds usage-pill.exe on Windows and publishes it as a GitHub Release.
+#
+# Runs when a version tag is pushed (git tag v1.0.0 && git push origin v1.0.0),
+# or by hand from the Actions tab with a tag name. Pushes to main run the same
+# build and tests without publishing.
+#
+# The asset names are a fixed contract with the app's updater, which downloads
+# exactly `usage-pill-windows-x64.exe` and checks it against
+# `usage-pill-windows-x64.exe.sha256`. Do not rename them.
+
+name: Release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, e.g. v1.0.0"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' }}
+  CARGO_TERM_COLOR: always
+  # Static C runtime, so the exe doesn't need VCRUNTIME140 on the user's PC.
+  RUSTFLAGS: "-C target-feature=+crt-static"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out
+        uses: actions/checkout@v6
+
+      - name: Check out the tag (manual runs)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          git fetch --force --tags origin
+          if (git tag --list $env:TAG) { git checkout --force "refs/tags/$env:TAG" }
+
+      # The tag (v1.2.3) must name the version in Cargo.toml, or the updater
+      # would offer an exe that reports a different version.
+      - name: Check tag matches Cargo.toml
+        if: env.IS_RELEASE == 'true'
+        run: |
+          $line = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $version = $line.Matches[0].Groups[1].Value
+          if ($env:TAG -ne "v$version") {
+            Write-Error "Tag $env:TAG does not match Cargo.toml version $version (expected v$version)."
+            exit 1
+          }
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Test
+        run: cargo test --release --locked
+
+      # The .sha256 file holds only the lowercase hex digest.
+      - name: Package
+        if: env.IS_RELEASE == 'true'
+        run: |
+          Copy-Item target\release\usage-pill.exe usage-pill-windows-x64.exe
+          $hash = (Get-FileHash usage-pill-windows-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$PWD\usage-pill-windows-x64.exe.sha256", $hash)
+          Write-Host "sha256 $hash"
+
+      # Release notes come from the CHANGELOG.md section for this version.
+      - name: Extract release notes
+        if: env.IS_RELEASE == 'true'
+        id: notes
+        run: |
+          $version = $env:TAG -replace '^v', ''
+          $out = New-Object System.Collections.Generic.List[string]
+          $inside = $false
+          foreach ($line in (Get-Content CHANGELOG.md -Encoding utf8)) {
+            if ($inside -and $line -match '^\[[^\]]+\]: ') { break }
+            if ($line -match '^## \[') {
+              if ($inside) { break }
+              if ($line -match ('^## \[' + [regex]::Escape($version) + '\]')) { $inside = $true; continue }
+            }
+            if ($inside) { $out.Add($line) }
+          }
+          $body = ($out -join "`n").Trim()
+          if ($body) {
+            [System.IO.File]::WriteAllText("$PWD\RELEASE_NOTES.md", $body)
+            "found=true" >> $env:GITHUB_OUTPUT
+          } else {
+            "found=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish GitHub Release
+        if: env.IS_RELEASE == 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.TAG }}
+          name: Usage Pill ${{ env.TAG }}
+          body_path: ${{ steps.notes.outputs.found == 'true' && 'RELEASE_NOTES.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.found != 'true' }}
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: |
+            usage-pill-windows-x64.exe
+            usage-pill-windows-x64.exe.sha256
