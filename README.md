@@ -88,7 +88,7 @@ Usage Pill is not code-signed, so Windows SmartScreen may show a blue "Windows p
 
 ## How it works
 
-Every 2 minutes, Usage Pill reads the access token Claude Code keeps in `%USERPROFILE%\.claude\.credentials.json` and asks Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`) for your current numbers. If the token has expired, the pill hides until Claude Code refreshes it the next time you use it. If the server says it is getting too many requests, the pill keeps showing the last number and waits before asking again.
+Every 2 minutes, Usage Pill reads the access token Claude Code keeps in `%USERPROFILE%\.claude\.credentials.json` and asks Anthropic's usage endpoint (`api.anthropic.com/api/oauth/usage`) for your current numbers. If the token has expired, or the server says it is getting too many requests, the pill keeps showing the last number, dimmed, until that 5-hour window resets, and tries again later. Claude Code renews its login the next time you use it.
 
 That endpoint is not a documented public API, so it may change without notice; if it does, the pill hides and the problem is written to the log.
 

@@ -250,6 +250,8 @@ pub struct Segment {
     pub resets_in: Option<i64>,
     /// Weekly window, percent used, when known.
     pub week: Option<f32>,
+    /// Minutes since this reading, when it is no longer live (shown dimmed).
+    pub age_mins: Option<i64>,
 }
 
 /// Where the pill sits inside the canvas (for anchoring).
@@ -322,6 +324,9 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
                 if let Some(w) = g.week {
                     t += &format!(" · week {}%", w.round() as i32);
                 }
+                if let Some(a) = g.age_mins {
+                    t += &format!(" · updated {} ago", fmt_left(a * 60));
+                }
                 t
             })
             .collect()
@@ -362,7 +367,9 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
         // centre on the digits' ink, like the label in Sussurro sits on the middle line
         let (it, ib) = ink_rows(m);
         let ty = cy - (it + ib + 1) as f32 / 2.0;
-        c.text(m, x + icon as f32 + gap_in, ty, number_colour(g.pct), 0.94);
+        // an old reading (no fresh number from the server) is shown dimmed
+        let alpha = if g.age_mins.is_some() { 0.45 } else { 0.94 };
+        c.text(m, x + icon as f32 + gap_in, ty, number_colour(g.pct), alpha);
         x += seg_w[i];
     }
 

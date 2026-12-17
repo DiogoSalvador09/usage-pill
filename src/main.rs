@@ -29,8 +29,14 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
 const POLL: Duration = Duration::from_secs(120);
-/// Keep the last good number this long when a fetch fails.
-const STALE: Duration = Duration::from_secs(30 * 60);
+/// A reading older than this is shown dimmed (it is no longer live).
+const OLD: Duration = Duration::from_secs(6 * 60);
+
+/// A reading is kept until its 5-hour window has reset (it can't be right after that).
+fn expired(seg: &Segment, at: Instant) -> bool {
+    let left = seg.resets_in.unwrap_or(5 * 3600);
+    at.elapsed().as_secs() as i64 >= left
+}
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const RUN_NAME: &str = "UsagePill";
@@ -110,7 +116,7 @@ fn main() {
 fn shots(dir: &std::path::Path) {
     use render::Model::Claude;
     let _ = std::fs::create_dir_all(dir);
-    let seg = |pct: f32| Segment { model: Claude, pct, resets_in: Some(2 * 3600 + 14 * 60), week: Some(65.0) };
+    let seg = |pct: f32| Segment { model: Claude, pct, resets_in: Some(2 * 3600 + 14 * 60), week: Some(65.0), age_mins: None };
     let up_right = Bubble { left_align: false, below: false };
     let up_left = Bubble { left_align: true, below: false };
     let down_left = Bubble { left_align: true, below: true };
@@ -122,6 +128,7 @@ fn shots(dir: &std::path::Path) {
         ("hover-left-edge", vec![seg(42.0)], true, up_left),
         ("hover-top-left", vec![seg(42.0)], true, down_left),
         ("zero", data::visible(&[seg(0.4)]), false, up_right),
+        ("old-hover", vec![Segment { age_mins: Some(23), ..seg(42.0) }], true, up_right),
     ];
     for &scale in &[1.0f32, 2.0, 4.0] {
         for (name, segs, hover, side) in &cases {
@@ -195,13 +202,14 @@ fn start_poller(hwnd: isize) {
         let mut wait = Duration::ZERO;
         if data::fake().is_none() {
             if let Some((seg, age)) = data::load_last() {
+                // load_last already drops a reading whose window has reset; resets_in is from now
                 let age = Duration::from_secs(age);
-                if age < STALE {
-                    let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
-                    LATEST.lock().unwrap().push((seg, at));
-                    post();
-                    wait = POLL.saturating_sub(age);
-                }
+                let at = Instant::now().checked_sub(age).unwrap_or_else(Instant::now);
+                let mut seg = seg;
+                seg.resets_in = seg.resets_in.map(|r| r + age.as_secs() as i64);
+                LATEST.lock().unwrap().push((seg, at));
+                post();
+                wait = POLL.saturating_sub(age);
             }
         }
         let mut backoff = POLL;
@@ -221,7 +229,9 @@ fn start_poller(hwnd: isize) {
                         l.push((s, Instant::now()));
                         backoff = POLL;
                     }
-                    Ok(None) => l.clear(),
+                    // Login expired (Claude Code renews it next time you use it): keep the
+                    // last reading, dimmed, until its window resets. Never just vanish.
+                    Ok(None) => l.retain(|(s, t)| !expired(s, *t)),
                     Err(e) => {
                         data::log(&e.msg);
                         if e.rate_limited {
@@ -231,8 +241,8 @@ fn start_poller(hwnd: isize) {
                             let asked = Duration::from_secs(e.retry_after.unwrap_or(0).min(3600));
                             wait = backoff.max(asked);
                         }
-                        // keep the old number for a while, then drop it
-                        l.retain(|(_, t)| t.elapsed() < STALE);
+                        // keep the old number (dimmed) until its window resets
+                        l.retain(|(s, t)| !expired(s, *t));
                     }
                 }
             }
@@ -265,7 +275,19 @@ fn work_area_at(x: i32, y: i32) -> RECT {
 
 impl App {
     fn refresh(&mut self) {
-        let all: Vec<Segment> = LATEST.lock().unwrap().iter().map(|(s, _)| s.clone()).collect();
+        let all: Vec<Segment> = {
+            let mut l = LATEST.lock().unwrap();
+            l.retain(|(s, t)| !expired(s, *t));
+            l.iter()
+                .map(|(s, t)| {
+                    let mut s = s.clone();
+                    let el = t.elapsed();
+                    s.resets_in = s.resets_in.map(|r| r - el.as_secs() as i64);
+                    s.age_mins = (el > OLD).then(|| (el.as_secs() / 60) as i64);
+                    s
+                })
+                .collect()
+        };
         let vis = data::visible(&all);
         if !vis.is_empty() {
             self.segs = vis.clone();
@@ -278,7 +300,10 @@ impl App {
         self.target = if vis.is_empty() || self.hidden_until.is_some() || self.off { 0.0 } else { 1.0 };
         let tip = match (all.first(), self.off) {
             (_, true) => "Usage Pill: off (click to turn on)".to_string(),
-            (Some(g), false) => format!("Usage Pill: Claude {}% of 5 h", g.pct.round() as i32),
+            (Some(g), false) => match g.age_mins {
+                Some(a) => format!("Usage Pill: Claude {}% of 5 h (as of {a} min ago)", g.pct.round() as i32),
+                None => format!("Usage Pill: Claude {}% of 5 h", g.pct.round() as i32),
+            },
             (None, false) => "Usage Pill".to_string(),
         };
         tray::set_tip(self.hwnd, &tip);
@@ -572,5 +597,21 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             0
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_until_its_window_resets() {
+        let seg = |left| Segment { model: render::Model::Claude, pct: 40.0, resets_in: left, week: None, age_mins: None };
+        let now = Instant::now();
+        let hour_ago = now - Duration::from_secs(3600);
+        assert!(!expired(&seg(Some(2 * 3600)), hour_ago)); // resets in another hour: keep
+        assert!(expired(&seg(Some(1800)), hour_ago)); // reset 30 min ago: drop
+        assert!(!expired(&seg(None), hour_ago)); // unknown reset: keep up to 5 h
+        assert!(expired(&seg(None), now - Duration::from_secs(5 * 3600 + 1)));
     }
 }

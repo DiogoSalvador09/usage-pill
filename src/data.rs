@@ -134,7 +134,7 @@ pub fn claude() -> Result<Option<Segment>, Fail> {
     };
     let resets_in = five["resets_at"].as_str().and_then(parse_iso).map(|t| t - now());
     let week = num(&u["seven_day"]["utilization"]).map(|p| p as f32);
-    Ok(Some(Segment { model: Model::Claude, pct, resets_in, week }))
+    Ok(Some(Segment { model: Model::Claude, pct, resets_in, week, age_mins: None }))
 }
 
 /// The last good reading, kept on disk so a restart shows it at once instead of
@@ -160,6 +160,7 @@ pub fn load_last() -> Option<(Segment, u64)> {
         pct: v["pct"].as_f64()? as f32,
         resets_in: resets_at.map(|t| t - now()),
         week: v["week"].as_f64().map(|w| w as f32),
+        age_mins: None,
     };
     Some((seg, age))
 }
@@ -175,7 +176,7 @@ pub fn fake() -> Option<Vec<Segment>> {
             "claude" => Model::Claude,
             _ => continue,
         };
-        out.push(Segment { model, pct: v, resets_in: Some(2 * 3600 + 14 * 60), week: Some(65.0) });
+        out.push(Segment { model, pct: v, resets_in: Some(2 * 3600 + 14 * 60), week: Some(65.0), age_mins: None });
     }
     Some(out)
 }
@@ -192,7 +193,7 @@ mod tests {
     use super::*;
 
     fn seg(pct: f32) -> Segment {
-        Segment { model: Model::Claude, pct, resets_in: None, week: None }
+        Segment { model: Model::Claude, pct, resets_in: None, week: None, age_mins: None }
     }
 
     #[test]

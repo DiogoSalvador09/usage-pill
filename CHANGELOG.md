@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.1.5] - 2026-12-17
+
+- The pill no longer disappears when it can't get a fresh number (Claude Code's login expired, or the server is rate limiting). It keeps the last number, dimmed, until that 5-hour window resets. Hover to see how old it is.
+- The reset time in the hover bubble now counts down instead of staying at the value from the last reading.
+
 ## [1.1.4] - 2026-12-16
 
 - Back to the Sussurro-style glass. The liquid glass look and its light/dark switching are removed, so the pill no longer reads the screen behind it.
@@ -42,6 +47,7 @@ First release.
 - Installs itself to `%LOCALAPPDATA%\Programs\UsagePill`, no administrator rights needed.
 - Updates itself from GitHub Releases: when there is a new version, the right-click menu shows "Update to vX.Y.Z".
 
+[1.1.5]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.5
 [1.1.4]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.4
 [1.1.3]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.3
 [1.1.2]: https://github.com/DiogoSalvador09/usage-pill/releases/tag/v1.1.2
