@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.1] - 2026-12-17
+
+### Fixed
+- The pill no longer disappears when your 5-hour window resets. It shows 0% instead, including when the last reading is older than the reset.
+
 ## [1.2.0] - 2026-12-17
 
 - New **Size** row in the right-click menu: Small (the old size), Medium, Large and Extra large. Each click steps the pill up one size and the menu stays open so you can keep clicking. The hover bubble grows with it, and the choice is remembered after a restart.

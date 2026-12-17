@@ -181,9 +181,11 @@ pub fn fake() -> Option<Vec<Segment>> {
     Some(out)
 }
 
-/// The segments to show: only models at 1% or more, Claude first.
+/// The segments to show, Claude first. Claude always shows, 0% included (a
+/// fresh 5-hour window is 0%, and a pill that vanishes then looks broken);
+/// other models only at 1% or more.
 pub fn visible(all: &[Segment]) -> Vec<Segment> {
-    let mut v: Vec<Segment> = all.iter().filter(|s| s.pct >= 1.0).cloned().collect();
+    let mut v: Vec<Segment> = all.iter().filter(|s| s.model == Model::Claude || s.pct >= 1.0).cloned().collect();
     v.sort_by_key(|s| s.model as u8);
     v
 }
@@ -197,9 +199,9 @@ mod tests {
     }
 
     #[test]
-    fn hidden_below_one_percent() {
-        assert!(visible(&[seg(0.0)]).is_empty());
-        assert!(visible(&[seg(0.9)]).is_empty());
+    fn claude_shows_at_zero() {
+        assert_eq!(visible(&[seg(0.0)]).len(), 1);
+        assert_eq!(visible(&[seg(0.9)]).len(), 1);
         assert_eq!(visible(&[seg(1.0)]).len(), 1);
     }
 

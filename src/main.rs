@@ -131,7 +131,7 @@ fn shots(dir: &std::path::Path) {
         ("hover-right-edge", vec![seg(42.0)], true, up_right),
         ("hover-left-edge", vec![seg(42.0)], true, up_left),
         ("hover-top-left", vec![seg(42.0)], true, down_left),
-        ("zero", data::visible(&[seg(0.4)]), false, up_right),
+        ("zero", data::visible(&[seg(0.0)]), false, up_right),
         ("old-hover", vec![Segment { age_mins: Some(23), ..seg(42.0) }], true, up_right),
     ];
     for &scale in &[1.0f32, 2.0, 4.0] {
@@ -292,12 +292,18 @@ fn work_area_at(x: i32, y: i32) -> RECT {
 impl App {
     fn refresh(&mut self) {
         let all: Vec<Segment> = {
-            let mut l = LATEST.lock().unwrap();
-            l.retain(|(s, t)| !expired(s, *t));
+            let l = LATEST.lock().unwrap();
             l.iter()
                 .map(|(s, t)| {
                     let mut s = s.clone();
                     let el = t.elapsed();
+                    if expired(&s, *t) {
+                        // Its 5-hour window has reset since: usage is 0% now.
+                        s.pct = 0.0;
+                        s.resets_in = None;
+                        s.age_mins = None;
+                        return s;
+                    }
                     s.resets_in = s.resets_in.map(|r| r - el.as_secs() as i64);
                     s.age_mins = (el > OLD).then(|| (el.as_secs() / 60) as i64);
                     s
