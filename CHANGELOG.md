@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.2] - 2026-12-17
+
+### Fixed
+- The pill no longer gets buried under the taskbar. Clicking the taskbar or opening Start used to cover it until restart; it now comes back on top straight away.
+
 ## [1.2.1] - 2026-12-17
 
 ### Fixed

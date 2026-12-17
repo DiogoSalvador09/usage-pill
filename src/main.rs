@@ -28,6 +28,10 @@ const WM_UPDATED: u32 = WM_APP + 3;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const TIMER_ANIM: usize = 1;
 const TIMER_TICK: usize = 2;
+/// Puts the pill back above the taskbar (also always-on-top: clicking it, Start
+/// or a taskbar hover brings it in front of the pill).
+const TIMER_TOP: usize = 3;
+const TOP_MS: u32 = 500;
 const POLL: Duration = Duration::from_secs(120);
 /// A reading older than this is shown dimmed (it is no longer live).
 const OLD: Duration = Duration::from_secs(6 * 60);
@@ -43,6 +47,22 @@ const RUN_NAME: &str = "UsagePill";
 
 /// Latest numbers from the poller, per model, with when they were fetched.
 static LATEST: Mutex<Vec<(Segment, Instant)>> = Mutex::new(Vec::new());
+static PILL_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Back to the top of the always-on-top windows, without taking focus.
+fn keep_on_top(hwnd: HWND) {
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
+}
+
+unsafe extern "system" fn on_foreground(
+    _hook: windows_sys::Win32::UI::Accessibility::HWINEVENTHOOK, _event: u32, _hwnd: HWND, _obj: i32, _child: i32, _thread: u32, _time: u32,
+) {
+    keep_on_top(PILL_HWND.load(std::sync::atomic::Ordering::Relaxed) as HWND);
+}
 
 struct App {
     hwnd: HWND,
@@ -200,6 +220,12 @@ fn run() {
         });
         start_poller(hwnd as isize);
         SetTimer(hwnd, TIMER_TICK, 15_000, None);
+        SetTimer(hwnd, TIMER_TOP, TOP_MS, None);
+        // And at once whenever another window (the taskbar included) comes to the front.
+        PILL_HWND.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
+        windows_sys::Win32::UI::Accessibility::SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, std::ptr::null_mut(), Some(on_foreground), 0, 0, WINEVENT_OUTOFCONTEXT,
+        );
         tray::add(hwnd, "Usage Pill");
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
@@ -515,6 +541,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             match wp {
                 TIMER_ANIM => with_app(|a| a.animate()),
                 TIMER_TICK => with_app(|a| a.refresh()),
+                TIMER_TOP => keep_on_top(hwnd),
                 _ => {}
             }
             0

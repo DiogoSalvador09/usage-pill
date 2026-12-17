@@ -1,6 +1,6 @@
 [package]
 name = "usage-pill"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 description = "Small always-on-top pill for Windows that shows how much of your Claude usage limit you have used"
 license = "MIT"
@@ -16,6 +16,7 @@ ureq = { version = "3.6.0", default-features = false, features = ["native-tls", 
 windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
