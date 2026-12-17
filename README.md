@@ -79,7 +79,7 @@ Usage Pill is not code-signed, so Windows SmartScreen may show a blue "Windows p
 |---|---|
 | Hover | Shows the reset time and your weekly usage |
 | Drag | Moves the pill. It stays there after a restart |
-| Right-click | Menu: **Show pill**, **Hide for 1 hour**, **Start with Windows**, **Quit** (and **Update** when there is one) |
+| Right-click | Menu: **Show pill**, **Size** (Small, Medium, Large, Extra large: each click steps up one), **Hide for 1 hour**, **Start with Windows**, **Quit** (and **Update** when there is one) |
 | Click the tray icon | Turns the pill off or on. Right-click it for the same menu |
 
 <div align="center">

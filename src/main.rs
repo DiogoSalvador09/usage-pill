@@ -60,6 +60,10 @@ struct App {
     off: bool,
 }
 
+fn size_file() -> std::path::PathBuf {
+    data::data_dir().join("size")
+}
+
 fn off_file() -> std::path::PathBuf {
     data::data_dir().join("off")
 }
@@ -140,10 +144,22 @@ fn shots(dir: &std::path::Path) {
             let _ = render::save_png(&l.canvas, &dir.join(format!("{name}@{scale}x.png")));
         }
     }
+    for (i, (name, _)) in render::SIZES.iter().enumerate() {
+        render::set_size(i);
+        for &hover in &[false, true] {
+            let l = render::draw(&[seg(42.0)], 1.0, hover, up_right);
+            let tag = if hover { "-hover" } else { "" };
+            let _ = render::save_png(&l.canvas, &dir.join(format!("size-{}{tag}@1x.png", name.to_lowercase().replace(' ', "-"))));
+        }
+    }
+    render::set_size(0);
     menu::shots(dir);
 }
 
 fn run() {
+    if let Some(i) = std::fs::read_to_string(size_file()).ok().and_then(|t| t.trim().parse().ok()) {
+        render::set_size(i);
+    }
     unsafe {
         let instance = GetModuleHandleW(std::ptr::null());
         let class = wide("usage_pill");
@@ -480,7 +496,7 @@ fn set_autostart(on: bool) {
 fn open_menu(hwnd: HWND) {
     let mut shown = true;
     with_app(|a| shown = !a.off);
-    menu::open(hwnd, autostart_on(), shown, update::available());
+    menu::open(hwnd, autostart_on(), shown, render::size(), update::available());
 }
 
 unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -563,6 +579,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 }),
                 Some(menu::Item::Autostart) => set_autostart(!autostart_on()),
                 Some(menu::Item::Show) => with_app(|a| a.toggle_off()),
+                Some(menu::Item::Size) => {
+                    render::set_size(lp as usize);
+                    let _ = std::fs::write(size_file(), render::size().to_string());
+                    with_app(|a| a.paint());
+                }
                 Some(menu::Item::Quit) => {
                     DestroyWindow(hwnd);
                 }

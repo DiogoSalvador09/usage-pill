@@ -18,12 +18,13 @@ pub const WM_MENU_ACTION: u32 = WM_APP + 2;
 pub enum Item {
     Update,
     Show,
+    Size,
     Hide,
     Autostart,
     Quit,
 }
 
-const ALL: [Item; 5] = [Item::Update, Item::Show, Item::Hide, Item::Autostart, Item::Quit];
+const ALL: [Item; 6] = [Item::Update, Item::Show, Item::Size, Item::Hide, Item::Autostart, Item::Quit];
 
 pub fn code(i: Item) -> usize {
     match i {
@@ -32,6 +33,7 @@ pub fn code(i: Item) -> usize {
         Item::Quit => 3,
         Item::Update => 4,
         Item::Show => 5,
+        Item::Size => 6,
     }
 }
 
@@ -45,6 +47,7 @@ fn label(i: Item, update: Option<&str>) -> String {
         Item::Hide => "Hide for 1 hour",
         Item::Autostart => "Start with Windows",
         Item::Show => "Show pill",
+        Item::Size => "Size",
         Item::Quit => "Quit",
     };
     s.to_string()
@@ -162,7 +165,7 @@ fn shadow(c: &mut Canvas, r: [f32; 4], rad: f32, sigma: f32, alpha: f32) {
     }
 }
 
-fn render(hot: Option<Item>, keyboard: bool, autostart: bool, shown: bool, update: Option<&str>, th: &Theme, s: f32) -> (Canvas, Layout) {
+fn render(hot: Option<Item>, keyboard: bool, autostart: bool, shown: bool, size: usize, update: Option<&str>, th: &Theme, s: f32) -> (Canvas, Layout) {
     let list = items(update);
     let p = |v: f32| (v * s).round();
     let fs = (13.0 * s).round() as i32;
@@ -175,7 +178,14 @@ fn render(hot: Option<Item>, keyboard: bool, autostart: bool, shown: bool, updat
     let rule = p(1.0).max(1.0);
     let masks: Vec<_> = list.iter().map(|&i| text_mask(&label(i, update), FACE, fs, 400)).collect();
     let check_w = p(22.0);
-    let text_w = masks.iter().map(|k| k.w as f32).fold(0.0f32, f32::max);
+    // the size row shows its value on the right; room for the widest one so the card never jumps
+    let size_masks: Vec<_> = crate::render::SIZES.iter().map(|(n, _)| text_mask(n, FACE, fs, 400)).collect();
+    let size_w = size_masks.iter().map(|k| k.w as f32).fold(0.0f32, f32::max);
+    let text_w = masks
+        .iter()
+        .zip(&list)
+        .map(|(k, &i)| k.w as f32 + if i == Item::Size { size_w + p(12.0) } else { 0.0 })
+        .fold(0.0f32, f32::max);
     let cw = (text_w + check_w + p(24.0) + 2.0 * (bw + pad)).max(p(190.0)).round();
     let ch = 2.0 * (bw + pad) + list.len() as f32 * row_h + 2.0 * rule_gap + rule;
     let w = (cw + 2.0 * m) as usize;
@@ -210,6 +220,10 @@ fn render(hot: Option<Item>, keyboard: bool, autostart: bool, shown: bool, updat
         let mk = &masks[i];
         let ty = y + ((row_h - mk.h as f32) / 2.0).round();
         c.text(mk, ix + p(12.0) - 1.0, ty, th.ink, 1.0);
+        if *item == Item::Size {
+            let v = &size_masks[size.min(size_masks.len() - 1)];
+            c.text(v, ix + iw - p(10.0) - v.w as f32, y + ((row_h - v.h as f32) / 2.0).round(), th.muted, 1.0);
+        }
         if (*item == Item::Autostart && autostart) || (*item == Item::Show && shown) {
             // a small check mark on the right
             let cx = ix + iw - p(16.0);
@@ -243,6 +257,7 @@ struct Menu {
     keyboard: bool,
     autostart: bool,
     shown: bool,
+    size: usize,
     update: Option<String>,
     down: Option<Item>,
     buttons_down: bool,
@@ -296,7 +311,7 @@ fn place(anchor: POINT, work: RECT, card_w: i32, card_h: i32, margin: i32, gap: 
 }
 
 /// Opens the menu at the cursor. Returns false if it couldn't (caller can fall back).
-pub fn open(main: HWND, autostart: bool, shown: bool, update: Option<String>) -> bool {
+pub fn open(main: HWND, autostart: bool, shown: bool, size: usize, update: Option<String>) -> bool {
     if is_open() {
         close();
         return true;
@@ -318,7 +333,7 @@ pub fn open(main: HWND, autostart: bool, shown: bool, update: Option<String>) ->
         let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
         let scale = dx.max(96) as f32 / 96.0;
         let theme = if light_theme() { LIGHT } else { DARK };
-        let (canvas, layout) = render(None, false, autostart, shown, update.as_deref(), &theme, scale);
+        let (canvas, layout) = render(None, false, autostart, shown, size, update.as_deref(), &theme, scale);
         let margin = (MARGIN * scale).round() as i32;
         let pos = place(anchor, mi.rcWork, layout.card[2] as i32, layout.card[3] as i32, margin, (6.0 * scale).round() as i32);
         let class = wide("usage_pill_menu");
@@ -341,7 +356,7 @@ pub fn open(main: HWND, autostart: bool, shown: bool, update: Option<String>) ->
         let buttons_down = mouse_buttons_down();
         MENU.with(|m| {
             *m.borrow_mut() = Some(Menu {
-                hwnd, main, theme, scale, layout, pos, hot: None, keyboard: false, autostart, shown, update,
+                hwnd, main, theme, scale, layout, pos, hot: None, keyboard: false, autostart, shown, size, update,
                 down: None, buttons_down, tracking: false, canvas: Some(canvas), opened: Instant::now(),
             })
         });
@@ -389,7 +404,7 @@ fn redraw() {
     let job = MENU.with(|m| {
         let mut g = m.try_borrow_mut().ok()?;
         let menu = g.as_mut()?;
-        let (canvas, layout) = render(menu.hot, menu.keyboard, menu.autostart, menu.shown, menu.update.as_deref(), &menu.theme, menu.scale);
+        let (canvas, layout) = render(menu.hot, menu.keyboard, menu.autostart, menu.shown, menu.size, menu.update.as_deref(), &menu.theme, menu.scale);
         menu.layout = layout;
         menu.canvas = None;
         unsafe { KillTimer(menu.hwnd, TIMER_INTRO) };
@@ -453,6 +468,20 @@ fn set_hot(hot: Option<Item>, keyboard: bool) {
 }
 
 fn activate(item: Item) {
+    if item == Item::Size {
+        // steps to the next size and stays open, so it can be clicked again while watching the pill
+        let main = MENU.with(|m| {
+            let mut g = m.try_borrow_mut().ok()?;
+            let menu = g.as_mut()?;
+            menu.size = (menu.size + 1) % crate::render::SIZES.len();
+            Some((menu.main, menu.size))
+        });
+        if let Some((main, size)) = main {
+            redraw();
+            unsafe { PostMessageW(main, WM_MENU_ACTION, code(item), size as LPARAM) };
+        }
+        return;
+    }
     let main = MENU.with(|m| m.try_borrow().ok().and_then(|g| g.as_ref().map(|x| x.main)));
     close();
     if let Some(main) = main {
@@ -599,10 +628,10 @@ unsafe extern "system" fn menu_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 pub fn shots(dir: &std::path::Path) {
     for (name, th) in [("dark", DARK), ("light", LIGHT)] {
         for &(scale, hot) in &[(1.0f32, None), (2.0, Some(Item::Autostart))] {
-            let (c, _) = render(hot, false, true, true, None, &th, scale);
+            let (c, _) = render(hot, false, true, true, 0, None, &th, scale);
             let _ = crate::render::save_png(&c, &dir.join(format!("menu-{name}@{scale}x.png")));
         }
-        let (c, _) = render(Some(Item::Update), false, true, true, Some("1.0.1"), &th, 2.0);
+        let (c, _) = render(Some(Item::Size), false, true, true, 2, Some("1.0.1"), &th, 2.0);
         let _ = crate::render::save_png(&c, &dir.join(format!("menu-update-{name}@2x.png")));
     }
 }

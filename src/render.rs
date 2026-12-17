@@ -271,8 +271,18 @@ pub struct Bubble {
     pub below: bool,
 }
 
-/// The pill is this much of the Sussurro pill's size (28 px tall at 100%).
-const PILL_SCALE: f32 = 0.85;
+/// Pill sizes from the menu, as a share of the Sussurro pill (28 px tall at 100%).
+/// Small is the original 85%.
+pub const SIZES: [(&str, f32); 4] = [("Small", 0.85), ("Medium", 1.1), ("Large", 1.4), ("Extra large", 1.8)];
+static SIZE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn set_size(i: usize) {
+    SIZE.store(i.min(SIZES.len() - 1), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn size() -> usize {
+    SIZE.load(std::sync::atomic::Ordering::Relaxed)
+}
 const FACE: &str = "Bahnschrift";
 
 fn number_colour(pct: f32) -> [f32; 3] {
@@ -298,9 +308,11 @@ fn fmt_left(secs: i64) -> String {
 
 /// Draws the pill for these segments at DPI scale `s`. `hover` adds the detail bubble above.
 pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
-    let px = |v: f32| v * s;
-    // the pill itself is 85% of the Sussurro pill's size (the bubble keeps full size)
-    let pp = |v: f32| v * s * PILL_SCALE;
+    let ps = SIZES[size()].1;
+    // the hover bubble grows with the bigger sizes too (Small keeps it at full Sussurro size)
+    let s_bub = s * (ps / SIZES[0].1).max(1.0);
+    let px = |v: f32| v * s_bub;
+    let pp = |v: f32| v * s * ps;
     let pill_h = pp(28.0).round();
     let icon = pp(16.0).round() as usize;
     let (pad_l, pad_r, gap_in, sep_gap) = (pp(8.0), pp(12.0), pp(7.0), pp(9.0));
@@ -349,7 +361,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
     let (x0, x1) = if side.left_align { (m, m + pill_w) } else { (cw as f32 - m - pill_w, cw as f32 - m) };
     let (y0, y1) = if side.below { (m, m + pill_h) } else { (ch as f32 - m - pill_h, ch as f32 - m) };
     let cy = (y0 + y1) / 2.0;
-    glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s * PILL_SCALE);
+    glass(&mut c, x0, y0, x1, y1, pill_h / 2.0, s * ps);
 
     let mut x = x0 + pad_l;
     for (i, g) in segs.iter().enumerate() {
@@ -362,7 +374,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
             x += 2.0 * sep_gap + pp(1.0);
         }
         let iy = (cy - icon as f32 / 2.0).round();
-        logo_with_glow(&mut c, g.model, x.round(), iy, icon, s * PILL_SCALE, (x0, y0, x1, y1));
+        logo_with_glow(&mut c, g.model, x.round(), iy, icon, s * ps, (x0, y0, x1, y1));
         let m = &nums[i];
         // centre on the digits' ink, like the label in Sussurro sits on the middle line
         let (it, ib) = ink_rows(m);
@@ -376,7 +388,7 @@ pub fn draw(segs: &[Segment], s: f32, hover: bool, side: Bubble) -> Layout {
     if hover && !line_masks.is_empty() {
         let (bx0, bx1) = if side.left_align { (x0, x0 + bub_w) } else { (x1 - bub_w, x1) };
         let (by0, by1) = if side.below { (y1 + bub_gap, y1 + bub_gap + bub_h) } else { (y0 - bub_gap - bub_h, y0 - bub_gap) };
-        glass(&mut c, bx0, by0, bx1, by1, px(10.0), s);
+        glass(&mut c, bx0, by0, bx1, by1, px(10.0), s_bub);
         for (i, m) in line_masks.iter().enumerate() {
             let (it, ib) = ink_rows(m);
             let mid = by0 + bub_py + line_h * (i as f32 + 0.5);
